@@ -70,11 +70,9 @@ func (db *lobbyDatabase) generateNewLobbyID() string {
 func (db *lobbyDatabase) makeLobby() string {
 	db.mutex.Lock()
 	defer db.mutex.Unlock()
-	l := lobby{}
-	l.Clients = []clientConnection{}
-	// first client is always host
 	lobbyID := db.generateNewLobbyID()
-	db.lobbyList[lobbyID] = &l
+	// Publish the lobby with its host already in slot zero.
+	db.lobbyList[lobbyID] = &lobby{Clients: []clientConnection{{IsHost: true}}}
 
 	return lobbyID
 }
@@ -129,9 +127,6 @@ func main() {
 
 func (db *lobbyDatabase) lobbyHost(res http.ResponseWriter, _ *http.Request) {
 	lobbyID := db.makeLobby()
-	lobby := db.lobbyList[lobbyID]
-	// host is first client in lobby.Clients
-	lobby.Clients = append(lobby.Clients, clientConnection{IsHost: true})
 	// return lobby id to host
 	_, err := res.Write([]byte(lobbyID))
 	if err != nil {
@@ -208,7 +203,6 @@ func (db *lobbyDatabase) lobbyDelete(res http.ResponseWriter, req *http.Request)
 	db.mutex.Lock()
 	defer db.mutex.Unlock()
 	delete(db.lobbyList, lobbyID)
-	fmt.Printf("lobby_list:%s\n", db.getLobbyIDs())
 }
 
 // return players who haven't been registered yet by the host.
@@ -220,7 +214,12 @@ func (db *lobbyDatabase) lobbyUnregisteredPlayers(res http.ResponseWriter, req *
 	lobbyID := req.URL.Query().Get("id")
 	db.mutex.Lock()
 	defer db.mutex.Unlock()
-	lobby := db.lobbyList[lobbyID]
+	lobby, ok := db.lobbyList[lobbyID]
+	if !ok {
+		http.Error(res, "404 - Lobby not found", http.StatusNotFound)
+
+		return
+	}
 	lobby.mutex.Lock()
 	defer lobby.mutex.Unlock()
 
@@ -258,8 +257,6 @@ func (db *lobbyDatabase) validatePlayer(res http.ResponseWriter, req *http.Reque
 	db.mutex.Lock()
 	defer db.mutex.Unlock()
 	lobby, ok := db.lobbyList[lobbyID]
-	lobby.mutex.Lock()
-	defer lobby.mutex.Unlock()
 	// If the key doesn't exist, return error
 	if !ok {
 		res.WriteHeader(http.StatusNotFound)
@@ -272,6 +269,8 @@ func (db *lobbyDatabase) validatePlayer(res http.ResponseWriter, req *http.Reque
 
 		return nil, 0, errLobbyNotFound
 	}
+	lobby.mutex.Lock()
+	defer lobby.mutex.Unlock()
 
 	playerIDString := req.URL.Query().Get("player_id")
 	playerID, err := strconv.Atoi(playerIDString)
